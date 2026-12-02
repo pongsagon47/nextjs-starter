@@ -1,0 +1,60 @@
+# ใช้ได้ 2 แบบ (ค่าใน .env ถูกใช้ทั้งกับ compose และแอป)
+#
+#   docker compose up -d mysql                 → แค่ MySQL ไว้รัน `pnpm dev` บนเครื่อง (DB_HOST=127.0.0.1)
+#   docker compose --profile app up --build    → MySQL + migrate + แอปใน container (http://localhost:${APP_PORT:-3000})
+#
+# DB_USER / DB_PASSWORD / DB_NAME ใน .env = บัญชีที่ MySQL สร้างให้ตอนเริ่มครั้งแรก (ข้อมูลอยู่ใน volume mysql-data)
+# ไม่ใช้ root — ถ้ามี MySQL ตัวอื่นใช้ port 3306 อยู่แล้ว ตั้ง MYSQL_PORT ใน .env
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: ${DB_NAME:?ตั้ง DB_NAME ใน .env}
+      MYSQL_USER: ${DB_USER:?ตั้ง DB_USER ใน .env}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?ตั้ง DB_PASSWORD ใน .env}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # รัน migration ครั้งเดียวแล้วจบ — แอปเริ่มหลังจากนี้สำเร็จ · build image ที่ service นี้ แอปใช้ image เดียวกัน
+  migrate:
+    profiles: [app]
+    image: nextjs-starter:local
+    build: .
+    command: ["node", "ops/migrate.cjs"]
+    environment: &app-env
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      DB_SSL_CA: ""
+      DB_SSL_CERT: ""
+      DB_SSL_KEY: ""
+      SESSION_SECRET: ${SESSION_SECRET:?ตั้ง SESSION_SECRET ใน .env}
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  app:
+    profiles: [app]
+    image: nextjs-starter:local
+    pull_policy: never
+    environment: *app-env
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  mysql-data:

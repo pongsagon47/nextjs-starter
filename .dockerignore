@@ -1,0 +1,12 @@
+# ไม่ส่งเข้า build context: ของที่ build ใหม่ใน image, ค่าลับ, ไฟล์ส่วนตัว
+node_modules
+.next
+dist
+.git
+.env*
+!.env.example
+*.pem
+docs/*_local.md
+*.tsbuildinfo
+npm-debug.log*
+.DS_Store

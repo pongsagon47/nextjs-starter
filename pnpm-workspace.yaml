@@ -1,0 +1,5 @@
+allowBuilds:
+  sharp: false
+  unrs-resolver: false
+  # ใช้ binary จาก @esbuild/<platform> (optional dependency) — ไม่ต้องรัน postinstall
+  esbuild: false

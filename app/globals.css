@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+/* Design tokens — เปลี่ยนสีตามแบรนด์ได้ที่นี่ที่เดียว (ใช้ชื่อ token ใน class เช่น bg-primary ไม่ใช้ bg-[#…]) */
+@theme {
+  --color-primary: #2563eb;
+  --color-primary-dark: #1d4ed8;
+  --color-primary-soft: #eff6ff;
+  --color-bg: #f8f9fa;
+  --color-ink: #1f2937;
+  --color-ink-2: #6b7280;
+  --color-ink-3: #c4c4c4;
+  --color-line: #e5e7eb;
+  --color-surface: #eeeeee;
+  --color-surface-alt: #fafafa;
+  --color-error: #dc2626;
+  --color-error-dark: #b91c1c;
+  --color-error-soft: #fdecea;
+  --color-success: #059669;
+  --color-success-soft: #e6f6f1;
+
+  --font-sans: var(--font-app), ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-ink);
+}
+
+/* Tailwind v4 ตั้ง <button> เป็น cursor: default — กดได้ = pointer, ปิดใช้งาน = not-allowed */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :is(button, select, input, textarea):disabled {
+    cursor: not-allowed;
+  }
+}
