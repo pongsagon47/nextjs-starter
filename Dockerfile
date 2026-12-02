@@ -5,10 +5,8 @@
 #   docker build --build-arg NEXT_DEPLOYMENT_ID=<image tag> \
 #     --secret id=next_actions_key,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY -t <image> .
 #
-# runtime (ค่า DB_* / SESSION_SECRET มาจาก environment หรือไฟล์ .env ที่ mount ไว้ที่ /app/.env):
-#   node server.js              → เว็บ (port 3000)
-#   node ops/migrate.cjs        → migrate DB (รันก่อนเว็บ: compose service "migrate" / k8s Job)
-#   node ops/create-user.cjs    → สร้างผู้ใช้ / รีเซ็ตรหัสผ่าน (APP_USERNAME, APP_PASSWORD, APP_NAME)
+# runtime: node server.js (port 3000) · API_URL / COOKIE_DOMAIN มาจาก environment หรือไฟล์ .env ที่ mount ไว้ที่ /app/.env
+# NEXT_PUBLIC_API_MODE / NEXT_PUBLIC_API_URL ถูกฝังตอน build → ส่งเป็น --build-arg
 
 ARG NODE_IMAGE=node:24-alpine
 
@@ -20,7 +18,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 
-# ── build: next build + bundle สคริปต์ ops ────────────────────────────────────
+# ── build: next build ─────────────────────────────────────────────────────────
 FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 RUN corepack enable
@@ -30,6 +28,9 @@ COPY . .
 # กัน version skew ตอน rolling update (หลาย pod คนละ version) — ส่ง image tag มา
 ARG NEXT_DEPLOYMENT_ID=""
 ENV NEXT_DEPLOYMENT_ID=${NEXT_DEPLOYMENT_ID}
+ARG NEXT_PUBLIC_API_MODE=proxy
+ARG NEXT_PUBLIC_API_URL=""
+ENV NEXT_PUBLIC_API_MODE=${NEXT_PUBLIC_API_MODE} NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 # key เข้ารหัส Server Actions ส่งเป็น build secret (ไม่ติดไปใน layer) — ไม่ส่ง = สุ่มใหม่ทุก build
 # (หลาย pod / rolling update ต้องใช้ key เดียวกัน ไม่งั้น action ของหน้าเก่าเรียกไม่ได้)
 RUN --mount=type=secret,id=next_actions_key,required=false \
@@ -37,8 +38,7 @@ RUN --mount=type=secret,id=next_actions_key,required=false \
     if [ -s /run/secrets/next_actions_key ]; then \
       export NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$(cat /run/secrets/next_actions_key)"; \
     fi; \
-    pnpm build; \
-    pnpm build:ops
+    pnpm build
 
 # ── runtime: เฉพาะไฟล์ที่ต้องใช้ รันด้วย user ที่ไม่ใช่ root ──────────────────────
 FROM ${NODE_IMAGE} AS runtime
@@ -51,8 +51,6 @@ ENV NODE_ENV=production \
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
-COPY --from=build --chown=node:node /app/db/migrations ./db/migrations
-COPY --from=build --chown=node:node /app/dist/ops ./ops
 
 USER node
 EXPOSE 3000

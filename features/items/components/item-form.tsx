@@ -1,18 +1,24 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useActionState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/form";
 import { useToastHost } from "@/components/ui/use-toast";
 import { createItem } from "@/features/items/action";
+import { itemKeys } from "@/features/items/domain";
 
 export function ItemForm() {
   const [state, action, pending] = useActionState(createItem, undefined);
   const toast = useToastHost();
+  const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (state?.ok) toast("เพิ่มรายการแล้ว");
-  }, [state, toast]);
+    if (!state?.ok) return;
+    toast("เพิ่มรายการแล้ว");
+    // รายการในหน้ามาจาก cache ของ TanStack — action refresh() แค่ฝั่ง server จึงต้องล้าง cache เองด้วย
+    queryClient.invalidateQueries({ queryKey: itemKeys.all });
+  }, [state, toast, queryClient]);
 
   const fieldErrors = state && !state.ok ? state.fieldErrors : undefined;
   const values = state && !state.ok ? state.values : undefined;

@@ -4,68 +4,50 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 @AGENTS.md
 
-Next.js App Router starter: Feature-first Layered Architecture, Drizzle + MySQL, cookie session auth. `features/items` is the reference feature; copy its shape for new features.
+Next.js App Router starter, branch `api`: Next is the frontend of a separate backend API (no database here). Feature-first Layered Architecture, TanStack Query, tokens in httpOnly cookies with automatic refresh. `features/items` is the reference feature; copy its shape for new features. Branch `main` is the Drizzle + MySQL variant.
 
 ## Commands
 
 ```bash
+pnpm mock-api            # mock backend on http://127.0.0.1:4000 (scripts/mock-api.mjs, node:http, in-memory); login admin / Admin@1234
 pnpm dev                 # next dev; PORT comes from .env via scripts/next.mjs (Next cannot read PORT from .env itself)
 pnpm build
 pnpm lint
 pnpm typecheck
-pnpm exec next typegen   # regenerate route types (PageProps/LayoutProps) after adding or moving routes
+pnpm exec next typegen   # regenerate route types (PageProps/LayoutProps/RouteContext) after adding or moving routes
 
-pnpm db:generate --name <change>   # diff db/schema → new SQL in db/migrations (no DB connection needed)
-pnpm db:migrate                    # apply migrations (needs DB_* env)
-pnpm db:seed                       # sample data; test login: admin / Admin@1234
-pnpm db:studio
-pnpm build:ops                     # bundle scripts/ops/*.ts → dist/ops/*.cjs (migrate, create-user) for the Docker image
-
-docker compose up -d mysql                 # MySQL only, for pnpm dev
-docker compose --profile app up --build    # MySQL → migrate → app
+docker compose up -d mock-api               # mock API only, for pnpm dev
+docker compose --profile app up --build     # mock API + app
 ```
 
-No test runner is set up. For quick checks of pure functions (`domain.ts`), run them with `pnpm exec tsx`.
+`MOCK_ACCESS_TTL` (seconds) sets the access token lifetime of the mock; keep it short to exercise the refresh path. No test runner is set up.
 
 ## Architecture
 
-- **The rules live in `docs/architecture-rules.md`** (layers, dependency table, transactions, schema contracts). Follow the `nextjs-structure` skill when it is installed; the rules file wins where they differ.
-- `app/` holds routes only. `page.tsx` composes: a sync shell plus async children inside `<Suspense>`. No `_components` (ESLint blocks it, and imports from `@/app/*`).
-- One side, so there is no `features/<side>/` level:
-  - `features/<feature>/{action.ts, repository.ts, domain.ts, schema.ts, components/}` (`service.ts` only for multi-step workflows).
-  - `features/auth/` holds `session.ts` (`verifySession()`), the login/logout actions and the login form.
-  - `features/shared/action-runner.ts` holds `runAction(fn)`: checks the session, runs `fn({ tx, userId })` in one transaction, and turns `ActionError` / `ER_DUP_ENTRY` into `{ ok: false, error }`.
-- `components/ui/` holds primitives with no domain knowledge: `Button`/`ButtonLink`, `@/components/ui/form` (`Field`, `Input`, `Select`, `Textarea`) and `useToastHost()` (`ToastProvider` is in the root layout).
-- `lib/` holds domain-free code: `auth/` (HMAC-signed cookie token, scrypt passwords, session cookie), `action-result.ts`, `format.ts`, `cn.ts`.
+- **The rules live in `docs/architecture-rules.md`.** Follow the `nextjs-structure` skill (its `references/api.md` covers this setup) when it is installed; the rules file wins where they differ.
+- `app/` holds routes only; `page.tsx` composes a sync shell plus async children inside `<Suspense>`. No `_components` (ESLint blocks it, and imports from `@/app/*`).
+- One side, so there is no `features/<side>/` level. A feature: `api.ts` (endpoints, written once, take an `ApiClient`, map the raw API shape to UI types), `action.ts` (`"use server"`: zod → `api.ts` → `refresh()`), `hook.ts` (`"use client"`: TanStack + `browserApi`), `domain.ts` (hand-written UI types, query keys, labels, UI rules), `schema.ts`, `components/`.
+- `features/shared/action-runner.ts`: `runAction(fn)` turns `ActionError` and `ApiError` 4xx into `{ ok: false, error, fieldErrors }`, redirects to `/login` on 401, and rethrows 5xx.
+- The backend owns business rules and returns errors as `{ code, message, fields? }`. `domain.ts` rules (`nextStatuses`, `canDelete`) only decide which buttons to show and must mirror the backend.
 
-### Docker
+### Auth and tokens
 
-- `Dockerfile`: deps → build (`pnpm build` + `pnpm build:ops`) → runtime (`node:24-alpine`, user `node`). The runtime has `server.js`, `ops/migrate.cjs`, `ops/create-user.cjs` and `db/migrations`.
-- Ops scripts run outside Next: they load `.env` themselves and build their own connection from `db/config.ts`. Use the drizzle-orm migrator there, not drizzle-kit (not in the image, and it can fail silently).
-- `compose.yaml`: `mysql` always; `migrate` and `app` under the `app` profile, sharing the image `nextjs-starter:local`. Containers get env from `environment:` (`.env` is in `.dockerignore`).
+- Login action calls `POST /auth/login` and stores `access_token` and `refresh_token` as httpOnly cookies (`tokenCookies()` in `lib/api/config.ts`). The access cookie expires 30 s before the backend token.
+- `proxy.ts` runs on every page and on `/api/backend/*`: when the access cookie is gone but a refresh cookie exists, it calls `POST /auth/refresh`, puts the new tokens on the current request (so the render sees them) and sets them on the response. Refreshing happens here because Server Components cannot set cookies. `lib/api/refresh.ts` dedupes concurrent refreshes per process; it must stay importable from the proxy (no `server-only`).
+- `verifySession()` (`features/auth/session.ts`) asks the backend (`GET /auth/me`), wrapped in React `cache`; 401 → `/login`. Call it from pages and server components that show user data, not from layouts.
+- Browser calls go through `app/api/backend/[...path]/route.ts`, which attaches the Bearer token; the browser never sees a token. `NEXT_PUBLIC_API_MODE=direct` skips the proxy (needs `NEXT_PUBLIC_API_URL`, `COOKIE_DOMAIN`, backend reading the cookie and CORS with credentials; `next.config.ts` adds the origin to CSP `connect-src`).
+- Every `"use server"` export is a public endpoint: validate input with zod inside it. The backend checks the token on every call.
 
-### Auth
+### Data flow
 
-- `proxy.ts` only does an optimistic cookie check and redirects to `/login`.
-- The real check is `verifySession()` (cookie + user still in DB, wrapped in React `cache`). Call it from every page, server component and action that touches data. Do not call it from layouts: they do not re-render on navigation.
-- Every `"use server"` export is a public endpoint: check the session and validate input with zod inside it, even when the argument is typed.
+- Page data: Server Component calls `api.ts` with `serverApi` (no `repository.ts`: a wrapper that only passes `serverApi` would be a pass-through; add one only for real server-side logic such as combining endpoints or caching). Client-driven data (search-as-you-type): `hook.ts`. Server first, client after: `queryClient.query(...).catch(() => {})` (prefetchQuery is deprecated since TanStack 5.108) + `HydrationBoundary` with the same `itemKeys` key (`app/(app)/items/page.tsx`).
+- After a write, refresh both: `refresh()` (action) or `router.refresh()` (client) for server-rendered parts, and `invalidateQueries({ queryKey: itemKeys.all })` for the TanStack cache.
+- `serverApi` is created on first use, so `next build` works without `API_URL`.
 
 ### Next 16 specifics
 
 - `cacheComponents: true`. Anything that reads `cookies()`/`headers()`/`searchParams`/`params` must render inside `<Suspense>` (otherwise it is a build error).
-- `Date.now()` after awaiting `cookies()` is still flagged as prerender time; call `await connection()` first (`readSessionCookie()` does this).
-- After a mutation, actions call `refresh()` from `next/cache`.
-
-### Database
-
-- Schema in `db/schema/*.ts` (camelCase); `casing: "snake_case"` in both `drizzle.config.ts` and `db/index.ts`. Raw `sql` fragments use snake_case names.
-- Enum lists live in `db/enums.ts` (no drizzle import) so client components can use them without pulling table definitions into the browser.
-- **Times are stored in UTC.** Drizzle always reads and writes DATETIME as UTC, so every connection sets the session `time_zone` to UTC (`db/config.ts`). Display in local time with `lib/format.ts`.
-- `updated_at` is set by `$onUpdate` in Drizzle; raw SQL updates must set it themselves.
-- Invariants belong in MySQL where possible (UNIQUE, generated columns, FKs, CHECK). Example: `item.name_key` is a STORED generated column with UNIQUE, so "Item 1" and "item1" collide.
-- `db` is a lazy proxy: nothing connects at import time, so `next build` works without DB env.
-- Scripts outside Next (seed) cannot import `db/index.ts` (`server-only`); they create their own connection from `db/config.ts`, as `db/seed.ts` does.
-- `drizzle-kit migrate` can exit 1 without printing the SQL error, and MySQL DDL is not transactional. Run the statements of the failing file one by one to find the cause.
+- Proxy (`proxy.ts`, formerly middleware) runs on the Node.js runtime.
 
 ## Tailwind v4
 

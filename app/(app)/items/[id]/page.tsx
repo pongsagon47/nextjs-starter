@@ -2,9 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { verifySession } from "@/features/auth/session";
+import { findItem } from "@/features/items/api";
 import { ItemActions } from "@/features/items/components/item-actions";
 import { StatusBadge } from "@/features/items/components/status-badge";
-import { findItem } from "@/features/items/repository";
+import { serverApi } from "@/lib/api/server";
 import { formatDateTime } from "@/lib/format";
 
 export default function ItemPage({ params }: PageProps<"/items/[id]">) {
@@ -23,7 +24,7 @@ export default function ItemPage({ params }: PageProps<"/items/[id]">) {
 async function ItemDetail({ params }: Pick<PageProps<"/items/[id]">, "params">) {
   await verifySession();
   const id = Number((await params).id);
-  const item = Number.isInteger(id) && id > 0 ? await findItem(id) : null;
+  const item = Number.isInteger(id) && id > 0 ? await findItem(serverApi, id) : null;
   if (!item) notFound();
 
   return (

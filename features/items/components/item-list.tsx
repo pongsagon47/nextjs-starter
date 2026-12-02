@@ -1,9 +1,9 @@
 import Link from "next/link";
-import type { ItemRow } from "@/features/items/repository";
+import type { Item } from "@/features/items/domain";
 import { formatDateTime } from "@/lib/format";
 import { StatusBadge } from "./status-badge";
 
-export function ItemList({ items }: { items: ItemRow[] }) {
+export function ItemList({ items }: { items: Item[] }) {
   if (items.length === 0) return <p className="py-10 text-center text-sm text-ink-2">ไม่พบรายการ</p>;
 
   return (

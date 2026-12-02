@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { ITEM_STATUSES } from "@/db/enums";
+import { ITEM_STATUSES } from "./domain";
 
-/** ฟอร์มสร้างรายการ — ใช้ทั้งฝั่ง form (แสดง error ทันที) และ action (ตรวจซ้ำบน server) */
+/** ฟอร์มสร้างรายการ — ใช้ทั้งฝั่ง form และ action (ตรวจก่อนส่ง backend ซึ่งตรวจซ้ำอีกชั้น) */
 export const itemInputSchema = z.object({
   name: z.string().trim().min(1, "กรุณาระบุชื่อ").max(200, "ชื่อยาวเกิน 200 ตัวอักษร"),
   note: z
@@ -17,5 +17,3 @@ export const itemFilterSchema = z.object({
   q: z.string().trim().max(100).catch(""),
   status: z.enum(ITEM_STATUSES).optional().catch(undefined),
 });
-export type ItemFilter = z.infer<typeof itemFilterSchema>;
-

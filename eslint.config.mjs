@@ -23,11 +23,11 @@ const eslintConfig = defineConfig([
     },
   },
   {
-    files: ["lib/**", "db/**"],
+    files: ["lib/**"],
     rules: {
       "no-restricted-imports": [
         "error",
-        { patterns: [...importPatterns, { group: ["@/features/*"], message: "lib/ และ db/ ต้องไม่ import features/" }] },
+        { patterns: [...importPatterns, { group: ["@/features/*"], message: "lib/ ต้องไม่ import features/" }] },
       ],
     },
   },

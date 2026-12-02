@@ -1,94 +1,119 @@
-# nextjs-starter
+# nextjs-starter (branch `api`)
 
-Next.js 16 (App Router) starter แบบ **Feature-first Layered Architecture**: แบ่งโค้ดตาม feature ก่อน แล้วในแต่ละ feature แบ่งชั้น `action → service → repository` + `domain`
+Next.js 16 (App Router) starter แบบ **Feature-first Layered Architecture** สำหรับกรณีที่ **Next เป็น frontend ของ backend API** (ไม่ต่อ DB เอง)
 
-- Next.js 16 (`cacheComponents`), React 19, Tailwind CSS v4, TypeScript
-- Drizzle ORM + MySQL 8, zod 4
-- login ด้วย username/password (scrypt) + cookie session ที่เซ็นด้วย HMAC
-- feature ตัวอย่าง `items` ครบทุกชั้น: list + ค้นหา, สร้าง (form + zod), เปลี่ยนสถานะ (row lock + กฎใน domain), ลบ
-- Docker: image แบบ standalone + `compose.yaml` (MySQL, migrate, แอป)
+- Next.js 16 (`cacheComponents`), React 19, Tailwind CSS v4, TypeScript, zod 4
+- TanStack Query v5 สำหรับข้อมูลฝั่ง browser (ค้นหาขณะพิมพ์, mutation)
+- login กับ backend → access + refresh token เก็บใน **cookie httpOnly** (JavaScript ฝั่ง browser อ่านไม่ได้) และ **refresh อัตโนมัติ** ใน `proxy.ts`
+- mock API ในตัว (`scripts/mock-api.mjs`, node:http ไม่มี dependency) — รันได้ทันทีโดยไม่ต้องมี backend
+- feature ตัวอย่าง `items`: หน้าแรก render บน server แล้วส่งต่อให้ TanStack (hydrate), ค้นหาจาก browser, สร้าง/ลบด้วย server action, เปลี่ยนสถานะด้วย `useMutation`
+- Docker: image แบบ standalone + `compose.yaml` (mock API + แอป)
 
-> branch `main` = Drizzle · branch อื่น (เช่น `prisma`) จะแตกจาก `main` และเปลี่ยนแค่ชั้น DB
+> branch `main` = ต่อ MySQL เองด้วย Drizzle · branch `api` = ใช้ backend API
 
 ## เริ่มใช้
 
 ```bash
-npx degit pongsagon47/nextjs-starter my-app   # หรือ git clone แล้วลบ .git
+npx degit pongsagon47/nextjs-starter#api my-app
 cd my-app
 pnpm install
-cp .env.example .env        # ใส่ DB_* และ SESSION_SECRET (openssl rand -base64 32)
-pnpm db:migrate
-pnpm db:seed                # login: admin / Admin@1234
-pnpm dev
+cp .env.example .env
+pnpm mock-api        # terminal 1 — mock backend ที่ http://127.0.0.1:4000 (login: admin / Admin@1234)
+pnpm dev             # terminal 2
 ```
 
-ต้องมี MySQL 8.0.16+ และ database ตาม `DB_NAME` — ไม่มีก็ใช้ MySQL จาก compose ได้: `docker compose up -d mysql` (สร้าง DB + user ตาม `DB_*` ใน `.env` ให้เอง)
+ใช้ backend จริง: ตั้ง `API_URL` ใน `.env` แล้วไม่ต้องเปิด mock — สัญญาของ API (endpoint, รูปแบบ token และ error) อยู่บนหัวไฟล์ `scripts/mock-api.mjs`
+
+## การทำงานของ token
+
+```
+login (server action) ── POST /auth/login ──▶ backend
+   └─ ตั้ง cookie httpOnly: access_token (หมดก่อน backend 30 วิ) + refresh_token
+
+ทุก request ── proxy.ts
+   ├─ มี access_token            → ผ่าน
+   ├─ ไม่มี แต่มี refresh_token → POST /auth/refresh → ใส่ token ใหม่ใน request นี้ + ตั้ง cookie ใน response
+   └─ ไม่มีทั้งคู่ / refresh ไม่ได้ → /login (หน้า) หรือ 401 (/api/backend)
+
+server component / action ── lib/api/server.ts ── Bearer จาก cookie ──▶ backend
+browser (hook.ts)          ── /api/backend/* (route ของ Next แนบ Bearer) ──▶ backend
+```
+
+- refresh ทำที่ `proxy.ts` เพราะ Server Component ตั้ง cookie ไม่ได้ — ถ้า refresh ตอน render จะเก็บ refresh token ที่หมุนใหม่ไม่ได้
+- หลาย request พร้อมกันใช้ผล refresh เดียวกัน (`lib/api/refresh.ts`) ไม่หมุน token ซ้ำ — แต่ถ้ารันหลาย instance แนะนำให้ backend ยอมให้ refresh token เก่าใช้ซ้ำได้ช่วงสั้นๆ (mock ให้ 10 วินาที)
+- `NEXT_PUBLIC_API_MODE=direct`: browser เรียก backend ตรง — ต้องตั้ง `NEXT_PUBLIC_API_URL`, `COOKIE_DOMAIN` (parent domain ร่วมกัน) และ backend ต้องอ่าน token จาก cookie + เปิด CORS แบบ credentials
 
 ## Docker
 
 ```bash
-docker compose up -d mysql                  # แค่ MySQL ไว้รัน pnpm dev บนเครื่อง
-docker compose --profile app up --build     # MySQL → migrate → แอป ที่ http://localhost:3000 (APP_PORT)
-docker compose --profile app run --rm -e APP_USERNAME=admin -e APP_PASSWORD='…' app node ops/create-user.cjs
+docker compose up -d mock-api                # แค่ mock API ไว้รัน pnpm dev บนเครื่อง
+docker compose --profile app up --build      # mock API + แอป ที่ http://localhost:3000 (APP_PORT)
 ```
 
-- `Dockerfile` 3 stage (deps → build → runtime) ใช้ `node:24-alpine` รันด้วย user `node` ไม่ใช่ root
-- image มี `server.js` (เว็บ) + `ops/migrate.cjs` (migrate ก่อนเว็บเริ่ม — compose service `migrate` หรือ k8s Job) + `ops/create-user.cjs` (สร้างผู้ใช้/รีเซ็ตรหัสผ่านบน env จริงแทน seed) — สคริปต์ ops bundle ด้วย esbuild (`pnpm build:ops`) image จึงไม่ต้องมี drizzle-kit
-- deploy หลาย instance: build ด้วย `--build-arg NEXT_DEPLOYMENT_ID=<tag>` และ `--secret id=next_actions_key,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (key เดียวกันทุก build) ไม่งั้น Server Action ของหน้าที่เปิดค้างไว้จะเรียกไม่ได้หลัง deploy
+- `Dockerfile` 3 stage (deps → build → runtime) ใช้ `node:24-alpine` รันด้วย user `node`
+- `NEXT_PUBLIC_*` ถูกฝังตอน build → ส่งเป็น `--build-arg` · `API_URL` / `COOKIE_DOMAIN` ตั้งตอนรัน
+- deploy หลาย instance: build ด้วย `--build-arg NEXT_DEPLOYMENT_ID=<tag>` และ `--secret id=next_actions_key,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (key เดียวกันทุก build)
 
 ## โครงสร้าง
 
 ```
-app/                          ← route เท่านั้น — page.tsx ประกอบหน้าจาก features
-├── layout.tsx · globals.css     (design tokens ใน @theme)
+app/
+├── layout.tsx · globals.css       Providers (TanStack) + ToastProvider
 ├── login/page.tsx
-├── (app)/layout.tsx             โครงหน้าหลัง login (header + เมนู)
-├── (app)/items/page.tsx · items/[id]/page.tsx · items/import/page.tsx
-└── api/health/route.ts          liveness / readiness (?ready=1)
+├── (app)/layout.tsx               โครงหน้าหลัง login
+├── (app)/items/page.tsx           prefetch บน server → HydrationBoundary
+├── (app)/items/[id]/page.tsx
+└── api/
+    ├── backend/[...path]/route.ts proxy ให้ browser เรียก backend (แนบ token)
+    └── health/route.ts            liveness / readiness (?ready=1 เช็ค backend)
 
 features/
-├── auth/                     session.ts (verifySession) · action.ts (login/logout) · schema.ts · components/
-├── shared/action-runner.ts   runAction(): ตรวจ session + transaction + แปลง error
-└── items/                    ← feature ตัวอย่าง: copy รูปนี้ไปทำ feature ใหม่
-    ├── action.ts                "use server" — ตรวจ session, ตรวจ input (zod), ทำงาน, refresh()
-    ├── repository.ts            server-only — query ของหน้า, row lock
-    ├── domain.ts                กฎล้วน ไม่มี I/O — label, สถานะที่เปลี่ยนได้, ลบได้ไหม
+├── auth/                     session.ts (verifySession → GET /auth/me) · action.ts (login/logout) · schema.ts · components/
+├── shared/action-runner.ts   runAction(): แปลง ApiError → { ok: false, error, fieldErrors } · 401 → /login
+└── items/
+    ├── api.ts                   endpoint (เขียนครั้งเดียว) — รับ ApiClient, แปลงรูปแบบ API → type ของ UI · page ส่ง serverApi, hook ส่ง browserApi
+    ├── action.ts                "use server" — ตรวจ input (zod) → api.ts → refresh()
+    ├── hook.ts                  "use client" — useQuery / useMutation + browserApi
+    ├── domain.ts                type ของ UI, query key, ป้าย, กฎสำหรับซ่อน/แสดงปุ่ม
     ├── schema.ts                zod — form และ action ใช้ตัวเดียวกัน
-    └── components/              UI ของ feature
+    └── components/
 
-components/ui/                ← primitive ที่ไม่รู้จักโดเมน: Button, form (Field/Input/Select/Textarea), toast
-lib/                          ← ไม่มีกฎธุรกิจ: auth/ (token, password, cookie), action-result, format, cn
-db/                           ← schema/ · enums.ts · migrations/ · seed.ts · config.ts
-scripts/ops/                  ← migrate / create-user สำหรับ container (pnpm build:ops → dist/ops)
-proxy.ts                      ← เช็ค cookie แบบ optimistic → /login
-docs/architecture-rules.md    ← กฎเต็ม (layer, dependency, transaction, schema contract)
+lib/api/                      client.ts (fetch + ApiError) · config.ts (cookie, API_URL) · server.ts · browser.ts · refresh.ts
+components/providers.tsx      QueryClientProvider
+components/ui/                Button, form, toast
+proxy.ts                      ตรวจ cookie + refresh token อัตโนมัติ
+scripts/mock-api.mjs          mock backend
 ```
 
-กฎทั้งหมดอยู่ใน [docs/architecture-rules.md](docs/architecture-rules.md) และ ESLint บังคับบางส่วนไว้แล้ว: ห้าม import จาก `app/`, ห้ามใช้ `_components`, `components/ui` / `lib` / `db` ห้าม import `features/`
+## เลือกทางไหน
+
+| งาน | ทาง |
+|---|---|
+| ข้อมูลที่แสดงตอนเปิดหน้า | server: Server Component เรียก `api.ts` ด้วย `serverApi` |
+| ฟอร์ม / ปุ่มที่เขียนข้อมูล | server action (`action.ts`) |
+| ค้นหาขณะพิมพ์, กรองสด, polling, infinite scroll | browser: `hook.ts` |
+| render บน server ก่อนแล้ว client ทำต่อ | prefetch + `HydrationBoundary` ด้วย query key เดียวกัน (ดู `items/page.tsx`) |
+
+หลังเขียนข้อมูล ต้องอัปเดตทั้งสองฝั่ง: `refresh()` / `router.refresh()` สำหรับส่วนที่ render บน server และ `invalidateQueries(itemKeys.all)` สำหรับ cache ของ TanStack
 
 ## เพิ่ม feature ใหม่
 
-1. ตาราง: `db/schema/<name>.ts` → export ใน `db/schema/index.ts` → `pnpm db:generate --name <change>` → ตรวจ SQL → `pnpm db:migrate`
-2. enum ที่หน้าจอใช้ด้วย → `db/enums.ts`
-3. สร้าง `features/<name>/` ตามรูปของ `items` (มีเฉพาะไฟล์ที่ต้องใช้)
-   - งานง่าย (1–2 statement) เขียนใน action ได้เลย แม้จะมี transaction
-   - แยก `service.ts` เมื่อ workflow ถูกเรียกจากหลายจุด (เช่น preview กับ confirm, action กับ route handler), ยาวเกิน ~60 บรรทัด หรือแตะ 4 ตารางขึ้นไปใน transaction เดียว — service รับ id ที่ตรวจแล้ว + `tx` ไม่ตรวจ session และไม่เรียก API ของ Next (ดู docs/architecture-rules.md §5)
-4. หน้า: `app/(app)/<name>/page.tsx` — shell แบบ sync + ส่วนที่อ่าน session/params ใน `<Suspense>`
-5. เมนู: เพิ่มลิงก์ใน `app/(app)/layout.tsx`
+1. `features/<name>/domain.ts` — type ที่ UI ใช้ (เขียนเอง) + query key
+2. `api.ts` — endpoint ของ backend + แปลงรูปแบบดิบ (snake_case, ISO string) เป็น type ของ UI
+3. `action.ts` / `hook.ts` เฉพาะที่ต้องใช้ · `schema.ts` สำหรับ input · ไม่ต้องมี `repository.ts` — ฝั่ง server เรียก `api.ts` กับ `serverApi` ตรงๆ (เพิ่มเมื่อมี logic ฝั่ง server จริง เช่นรวมหลาย endpoint หรือ cache)
+4. แยก `service.ts` เมื่อ workflow เรียก API หลายตัวต่อกัน, ถูกเรียกจากหลายจุด หรือยาวเกิน ~60 บรรทัด (ดู docs/architecture-rules.md §5)
+5. หน้า `app/(app)/<name>/page.tsx` + ลิงก์ใน `app/(app)/layout.tsx`
+
+กฎเต็มอยู่ใน [docs/architecture-rules.md](docs/architecture-rules.md) · ESLint บังคับ: ห้าม import จาก `app/`, ห้ามใช้ `_components`, `components/ui` / `lib` ห้าม import `features/`
 
 ## ใช้กับ Claude Code
 
 Claude อ่าน `CLAUDE.md` เองทุกครั้ง และ `CLAUDE.md` ชี้ไปที่กฎใน `docs/architecture-rules.md` — ไม่ติดตั้งอะไรเพิ่มก็ทำตามโครงนี้ได้
 
-แนะนำให้ติดตั้ง skill `nextjs-structure` จาก [share-skill](https://github.com/pongsagon47/share-skill) เพิ่ม (ครั้งเดียวต่อเครื่อง ใช้ได้กับทุกโปรเจกต์ Next.js) — มีวิธีวางไฟล์, เพิ่มหน้า/mutation, ตัดสินใจ action vs service ละเอียดกว่า:
+แนะนำให้ติดตั้ง skill `nextjs-structure` จาก [share-skill](https://github.com/pongsagon47/share-skill) เพิ่ม (ครั้งเดียวต่อเครื่อง) — มีส่วน backend API (`references/api.md`) โดยเฉพาะ:
 
 ```bash
 git clone https://github.com/pongsagon47/share-skill.git ~/share-skill && ~/share-skill/install.sh
 ```
 
-`docs/architecture-rules.md` เป็นสำเนาจาก share-skill (`skills/nextjs-structure/references/architecture-rules.md`) — แก้กฎที่ต้นฉบับแล้ว copy มาทับ
-
-## หมายเหตุ
-
-- **เวลาเก็บเป็น UTC** ใน DB (Drizzle อ่าน/เขียน DATETIME เป็น UTC เสมอ) แสดงเป็นเวลาไทยด้วย `lib/format.ts`
-- login ยังไม่มี rate limit — ระบบจริงควรเพิ่ม (เช่น Redis ต่อ IP) ใน `features/auth/action.ts`
+`docs/architecture-rules.md` เป็นสำเนาจาก share-skill — แก้กฎที่ต้นฉบับแล้ว copy มาทับ

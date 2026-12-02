@@ -1,5 +1,4 @@
-import type { ItemStatus } from "@/db/enums";
-import { ITEM_STATUS_LABEL } from "@/features/items/domain";
+import { ITEM_STATUS_LABEL, type ItemStatus } from "@/features/items/domain";
 
 export function StatusBadge({ status }: { status: ItemStatus }) {
   const { label, className } = ITEM_STATUS_LABEL[status];

@@ -1,28 +1,23 @@
 import "server-only";
-import { db, type Tx } from "@/db";
-import { verifySession } from "@/features/auth/session";
+import { redirect } from "next/navigation";
 import { ActionError, type ActionResult } from "@/lib/action-result";
-
-export type ActionContext = { tx: Tx; userId: number };
-
-/** แปลง error ที่ตั้งใจแสดงผู้ใช้เป็นผลลัพธ์ — error อื่นโยนต่อ (หน้า error) */
-function failure(err: unknown): { ok: false; error: string } {
-  if (err instanceof ActionError) return { ok: false, error: err.message };
-  // UNIQUE ใน DB (เช่น uq_item_name_key) ชนกัน
-  if ((err as { cause?: { code?: string } })?.cause?.code === "ER_DUP_ENTRY") return { ok: false, error: "ข้อมูลซ้ำกับที่มีอยู่" };
-  throw err;
-}
+import { ApiError } from "@/lib/api/client";
 
 /**
- * ตรวจ session แล้วรัน fn ใน transaction เดียว — ใช้ใน action ที่เขียนข้อมูล
- * fn คืน object ที่จะรวมเข้าผลสำเร็จ (เช่น { id }) หรือไม่คืนอะไร · โยน ActionError เพื่อ rollback + แสดงข้อความ
+ * รัน fn (ที่เรียก backend) แล้วแปลงผลเป็น ActionResult
+ * - ActionError / ApiError 4xx → { ok: false, error, fieldErrors? }
+ * - 401 → หน้า login (session หมดและ refresh ไม่ได้)
+ * - อื่นๆ (5xx, network) โยนต่อ → หน้า error
+ * ไม่ต้องเรียก verifySession ก่อน: backend ตรวจ token เองทุก request
  */
-export async function runAction<T extends object = object>(fn: (ctx: ActionContext) => Promise<T | void>): Promise<ActionResult<T>> {
-  const { userId } = await verifySession();
+export async function runAction<T extends object = object>(fn: () => Promise<T | void>): Promise<ActionResult<T>> {
   try {
-    const value = await db.transaction((tx) => fn({ tx, userId }));
+    const value = await fn();
     return { ok: true, ...(value as T) };
   } catch (err) {
-    return failure(err);
+    if (err instanceof ActionError) return { ok: false, error: err.message };
+    if (err instanceof ApiError && err.status === 401) redirect("/login");
+    if (err instanceof ApiError && err.status < 500) return { ok: false, error: err.message, fieldErrors: err.fields };
+    throw err;
   }
 }
