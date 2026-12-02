@@ -5,7 +5,7 @@ Next.js 16 (App Router) starter แบบ **Feature-first Layered Architecture**
 - Next.js 16 (`cacheComponents`), React 19, Tailwind CSS v4, TypeScript
 - Drizzle ORM + MySQL 8, zod 4
 - login ด้วย username/password (scrypt) + cookie session ที่เซ็นด้วย HMAC
-- feature ตัวอย่าง `items` ครบทุกชั้น: list + ค้นหา, สร้าง (form + zod), เปลี่ยนสถานะ (row lock + กฎใน domain), ลบ, import CSV (service)
+- feature ตัวอย่าง `items` ครบทุกชั้น: list + ค้นหา, สร้าง (form + zod), เปลี่ยนสถานะ (row lock + กฎใน domain), ลบ
 - Docker: image แบบ standalone + `compose.yaml` (MySQL, migrate, แอป)
 
 > branch `main` = Drizzle · branch อื่น (เช่น `prisma`) จะแตกจาก `main` และเปลี่ยนแค่ชั้น DB
@@ -51,17 +51,15 @@ features/
 ├── shared/action-runner.ts   runAction(): ตรวจ session + transaction + แปลง error
 └── items/                    ← feature ตัวอย่าง: copy รูปนี้ไปทำ feature ใหม่
     ├── action.ts                "use server" — ตรวจ session, ตรวจ input (zod), ทำงาน, refresh()
-    ├── service.ts               server-only — workflow หลายขั้น: import CSV (preview กับ confirm ใช้โค้ดเดียวกัน)
     ├── repository.ts            server-only — query ของหน้า, row lock
     ├── domain.ts                กฎล้วน ไม่มี I/O — label, สถานะที่เปลี่ยนได้, ลบได้ไหม
     ├── schema.ts                zod — form และ action ใช้ตัวเดียวกัน
     └── components/              UI ของ feature
 
 components/ui/                ← primitive ที่ไม่รู้จักโดเมน: Button, form (Field/Input/Select/Textarea), toast
-lib/                          ← ไม่มีกฎธุรกิจ: auth/ (token, password, cookie), action-result, csv, format, cn
+lib/                          ← ไม่มีกฎธุรกิจ: auth/ (token, password, cookie), action-result, format, cn
 db/                           ← schema/ · enums.ts · migrations/ · seed.ts · config.ts
 scripts/ops/                  ← migrate / create-user สำหรับ container (pnpm build:ops → dist/ops)
-public/templates/items.csv    ← ไฟล์ตัวอย่างของ import
 proxy.ts                      ← เช็ค cookie แบบ optimistic → /login
 docs/architecture-rules.md    ← กฎเต็ม (layer, dependency, transaction, schema contract)
 ```
@@ -73,13 +71,22 @@ docs/architecture-rules.md    ← กฎเต็ม (layer, dependency, transac
 1. ตาราง: `db/schema/<name>.ts` → export ใน `db/schema/index.ts` → `pnpm db:generate --name <change>` → ตรวจ SQL → `pnpm db:migrate`
 2. enum ที่หน้าจอใช้ด้วย → `db/enums.ts`
 3. สร้าง `features/<name>/` ตามรูปของ `items` (มีเฉพาะไฟล์ที่ต้องใช้)
-   - งานง่าย (1–2 statement) เขียนใน action ได้เลย · `service.ts` เมื่อ workflow ใช้จากหลาย entry point, ยาวเกิน ~60 บรรทัด หรือแตะ 4 ตารางขึ้นไปใน transaction เดียว — ดูตัวอย่างที่ import CSV
+   - งานง่าย (1–2 statement) เขียนใน action ได้เลย แม้จะมี transaction
+   - แยก `service.ts` เมื่อ workflow ถูกเรียกจากหลายจุด (เช่น preview กับ confirm, action กับ route handler), ยาวเกิน ~60 บรรทัด หรือแตะ 4 ตารางขึ้นไปใน transaction เดียว — service รับ id ที่ตรวจแล้ว + `tx` ไม่ตรวจ session และไม่เรียก API ของ Next (ดู docs/architecture-rules.md §5)
 4. หน้า: `app/(app)/<name>/page.tsx` — shell แบบ sync + ส่วนที่อ่าน session/params ใน `<Suspense>`
 5. เมนู: เพิ่มลิงก์ใน `app/(app)/layout.tsx`
 
 ## ใช้กับ Claude Code
 
-`CLAUDE.md` อธิบายโปรเจกต์ไว้แล้ว ถ้าติดตั้ง skill `nextjs-structure` จาก [share-skill](https://github.com/pongsagon47/share-skill) ไว้ Claude จะวางไฟล์ตามโครงนี้เอง
+Claude อ่าน `CLAUDE.md` เองทุกครั้ง และ `CLAUDE.md` ชี้ไปที่กฎใน `docs/architecture-rules.md` — ไม่ติดตั้งอะไรเพิ่มก็ทำตามโครงนี้ได้
+
+แนะนำให้ติดตั้ง skill `nextjs-structure` จาก [share-skill](https://github.com/pongsagon47/share-skill) เพิ่ม (ครั้งเดียวต่อเครื่อง ใช้ได้กับทุกโปรเจกต์ Next.js) — มีวิธีวางไฟล์, เพิ่มหน้า/mutation, ตัดสินใจ action vs service ละเอียดกว่า:
+
+```bash
+git clone https://github.com/pongsagon47/share-skill.git ~/share-skill && ~/share-skill/install.sh
+```
+
+`docs/architecture-rules.md` เป็นสำเนาจาก share-skill (`skills/nextjs-structure/references/architecture-rules.md`) — แก้กฎที่ต้นฉบับแล้ว copy มาทับ
 
 ## หมายเหตุ
 

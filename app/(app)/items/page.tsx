@@ -1,5 +1,4 @@
 import { Suspense } from "react";
-import { ButtonLink } from "@/components/ui/button";
 import { verifySession } from "@/features/auth/session";
 import { ItemFilters } from "@/features/items/components/item-filters";
 import { ItemForm } from "@/features/items/components/item-form";
@@ -11,12 +10,7 @@ import { itemFilterSchema } from "@/features/items/schema";
 export default function ItemsPage({ searchParams }: PageProps<"/items">) {
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">รายการ</h1>
-        <ButtonLink href="/items/import" variant="outline" size="sm">
-          นำเข้า CSV
-        </ButtonLink>
-      </div>
+      <h1 className="text-xl font-semibold">รายการ</h1>
       <ItemForm />
       <Suspense fallback={<p className="text-sm text-ink-2">กำลังโหลด…</p>}>
         <Items searchParams={searchParams} />

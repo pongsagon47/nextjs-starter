@@ -33,11 +33,10 @@ No test runner is set up. For quick checks of pure functions (`domain.ts`), run 
 - `app/` holds routes only. `page.tsx` composes: a sync shell plus async children inside `<Suspense>`. No `_components` (ESLint blocks it, and imports from `@/app/*`).
 - One side, so there is no `features/<side>/` level:
   - `features/<feature>/{action.ts, repository.ts, domain.ts, schema.ts, components/}` (`service.ts` only for multi-step workflows).
-  - `features/items/service.ts` (CSV import) is the service reference: `readImportFile` parses outside the transaction, `analyzeImport(tx, rows, { lock })` is shared by `previewImport` (no lock) and `commitImport` (FOR UPDATE, then `applyImport` only if no row has an error). Nothing is stored between the two steps; the client sends the file again.
   - `features/auth/` holds `session.ts` (`verifySession()`), the login/logout actions and the login form.
   - `features/shared/action-runner.ts` holds `runAction(fn)`: checks the session, runs `fn({ tx, userId })` in one transaction, and turns `ActionError` / `ER_DUP_ENTRY` into `{ ok: false, error }`.
 - `components/ui/` holds primitives with no domain knowledge: `Button`/`ButtonLink`, `@/components/ui/form` (`Field`, `Input`, `Select`, `Textarea`) and `useToastHost()` (`ToastProvider` is in the root layout).
-- `lib/` holds domain-free code: `auth/` (HMAC-signed cookie token, scrypt passwords, session cookie), `action-result.ts`, `csv.ts`, `format.ts`, `cn.ts`.
+- `lib/` holds domain-free code: `auth/` (HMAC-signed cookie token, scrypt passwords, session cookie), `action-result.ts`, `format.ts`, `cn.ts`.
 
 ### Docker
 

@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { ITEM_STATUSES } from "@/db/enums";
-import { parseItemStatus } from "./domain";
 
 /** ฟอร์มสร้างรายการ — ใช้ทั้งฝั่ง form (แสดง error ทันที) และ action (ตรวจซ้ำบน server) */
 export const itemInputSchema = z.object({
@@ -20,17 +19,3 @@ export const itemFilterSchema = z.object({
 });
 export type ItemFilter = z.infer<typeof itemFilterSchema>;
 
-/**
- * 1 แถวในไฟล์ import — ใช้กฎเดียวกับฟอร์ม (itemInputSchema) + สถานะ (ว่าง = ไม่ระบุ)
- */
-export const itemImportRowSchema = itemInputSchema.extend({
-  status: z
-    .string()
-    .trim()
-    .transform((value, ctx) => {
-      if (!value) return null;
-      const status = parseItemStatus(value);
-      if (!status) ctx.addIssue({ code: "custom", message: `สถานะ "${value}" ไม่ถูกต้อง` });
-      return status;
-    }),
-});

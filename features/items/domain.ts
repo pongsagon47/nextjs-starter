@@ -1,4 +1,4 @@
-import { ITEM_STATUSES, type ItemStatus } from "@/db/enums";
+import type { ItemStatus } from "@/db/enums";
 
 /** ป้ายสถานะ (badge, ตัวกรอง) */
 export const ITEM_STATUS_LABEL: Record<ItemStatus, { label: string; className: string }> = {
@@ -27,19 +27,3 @@ export function canDelete(status: ItemStatus): boolean {
   return status === "draft";
 }
 
-/**
- * key ของชื่อสำหรับเช็คซ้ำ — ต้องตรงกับ generated column item.name_key ใน DB (lower(replace(name, ' ', '')))
- * ใช้เช็คชื่อซ้ำกันเองภายในไฟล์ import ก่อนถึง DB
- */
-export function itemNameKey(name: string): string {
-  return name.replaceAll(" ", "").toLowerCase();
-}
-
-/** หัวคอลัมน์ของไฟล์ import (CSV) — สัญญากับผู้ใช้ ต้องตรงกับ public/templates/items.csv */
-export const ITEM_IMPORT_COLUMNS = { name: "ชื่อ", note: "หมายเหตุ", status: "สถานะ" } as const;
-
-/** สถานะจากไฟล์: รับทั้งค่า (active) และป้าย (ใช้งาน) · ไม่รู้จัก → null */
-export function parseItemStatus(text: string): ItemStatus | null {
-  const value = text.trim().toLowerCase();
-  return ITEM_STATUSES.find((s) => s === value || ITEM_STATUS_LABEL[s].label === value) ?? null;
-}
