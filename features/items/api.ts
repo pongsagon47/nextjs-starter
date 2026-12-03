@@ -3,7 +3,7 @@ import type { Item, ItemDetail, ItemFilter, ItemStatus } from "./domain";
 import type { ItemInput } from "./schema";
 
 /**
- * endpoint ของ items — เขียนครั้งเดียว ใช้ได้ทั้ง server (page/action ส่ง serverApi) และ browser (hook ส่ง browserApi)
+ * endpoint ของ items (อ่าน + เขียน) — page และ action เรียกด้วย serverApi · ถ้าเพิ่มเส้นทาง client (TanStack) ไฟล์นี้ใช้ต่อได้กับ browserApi
  * ไม่มี repository.ts: ฝั่ง server แค่ส่ง serverApi เข้ามา — ถ้าห่ออีกชั้นจะเป็น pass-through
  * แปลงรูปแบบดิบของ API (snake_case, ISO string) เป็น type ของ UI ที่นี่ที่เดียว
  */

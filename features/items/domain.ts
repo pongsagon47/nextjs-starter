@@ -7,12 +7,6 @@ export type Item = { id: number; name: string; status: ItemStatus; updatedAt: Da
 export type ItemDetail = Item & { note: string | null; createdAt: Date; createdBy: string };
 export type ItemFilter = { q: string; status?: ItemStatus };
 
-/** query key ของ TanStack Query — hook และ server prefetch ต้องใช้ key เดียวกัน */
-export const itemKeys = {
-  all: ["items"] as const,
-  list: (filter: ItemFilter) => ["items", "list", filter] as const,
-};
-
 /** ป้ายสถานะ (badge, ตัวกรอง) */
 export const ITEM_STATUS_LABEL: Record<ItemStatus, { label: string; className: string }> = {
   draft: { label: "ร่าง", className: "bg-surface text-ink-2" },

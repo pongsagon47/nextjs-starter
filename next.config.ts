@@ -1,9 +1,6 @@
 import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV === "development";
-// โหมด direct: browser เรียก backend ตรง → ต้องอนุญาต origin ของ backend ใน connect-src
-const directApiOrigin =
-  process.env.NEXT_PUBLIC_API_MODE === "direct" && process.env.NEXT_PUBLIC_API_URL ? new URL(process.env.NEXT_PUBLIC_API_URL).origin : "";
 
 // CSP แบบไม่ใช้ nonce (nonce บังคับทุกหน้าเป็น dynamic → เสีย static shell ของ cacheComponents)
 // - 'unsafe-inline' (script): Next.js ใส่ inline script ตอน hydrate
@@ -15,7 +12,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
-  `connect-src 'self'${directApiOrigin ? ` ${directApiOrigin}` : ""}`,
+  "connect-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

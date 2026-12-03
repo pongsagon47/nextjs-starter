@@ -4,17 +4,18 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 @AGENTS.md
 
-Next.js App Router starter, branch `api`: Next is the frontend of a separate backend API (no database here). Feature-first Layered Architecture, TanStack Query, tokens in httpOnly cookies with automatic refresh. `features/items` is the reference feature; copy its shape for new features. Branch `main` is the Drizzle + MySQL variant.
+Next.js App Router starter, branch `api`: Next is the frontend of a separate backend API (no database here), server path only (Server Components + server actions). Feature-first Layered Architecture, tokens in httpOnly cookies with automatic refresh, permissions, central 401/403 handling, status pages. `features/items` is the reference feature; copy its shape for new features. Branch `main` is the Drizzle + MySQL variant; branch `api-tanstack` adds a browser path with TanStack Query.
 
 ## Commands
 
 ```bash
-pnpm mock-api            # mock backend on http://127.0.0.1:4000 (scripts/mock-api.mjs, node:http, in-memory); login admin / Admin@1234
+pnpm mock-api            # mock backend on http://127.0.0.1:4000 (scripts/mock-api.mjs, node:http, in-memory)
+                         # login admin / Admin@1234 (all rights) · viewer / Viewer@1234 (read only)
 pnpm dev                 # next dev; PORT comes from .env via scripts/next.mjs (Next cannot read PORT from .env itself)
 pnpm build
 pnpm lint
 pnpm typecheck
-pnpm exec next typegen   # regenerate route types (PageProps/LayoutProps/RouteContext) after adding or moving routes
+pnpm exec next typegen   # regenerate route types (PageProps/LayoutProps) after adding or moving routes
 
 docker compose up -d mock-api               # mock API only, for pnpm dev
 docker compose --profile app up --build     # mock API + app
@@ -26,44 +27,51 @@ docker compose --profile app up --build     # mock API + app
 
 - **The rules live in `docs/architecture-rules.md`.** Follow the `nextjs-structure` skill (its `references/api.md` covers this setup) when it is installed; the rules file wins where they differ.
 - `app/` holds routes only; `page.tsx` composes a sync shell plus async children inside `<Suspense>`. No `_components` (ESLint blocks it, and imports from `@/app/*`).
-- One side, so there is no `features/<side>/` level. A feature: `api.ts` (endpoints, written once, take an `ApiClient`, map the raw API shape to UI types), `action.ts` (`"use server"`: zod → `api.ts` → `refresh()`), `hook.ts` (`"use client"`: TanStack + `browserApi`), `domain.ts` (hand-written UI types, query keys, labels, UI rules), `schema.ts`, `components/`.
-- `features/shared/action-runner.ts`: `runAction(fn)` turns `ActionError` and `ApiError` 4xx into `{ ok: false, error, fieldErrors }`, redirects to `/login` on 401, and rethrows 5xx.
+- One side, so there is no `features/<side>/` level. A feature:
+  - `api.ts`: backend endpoints, reads and writes. Each takes an `ApiClient` and maps the raw API shape to UI types. Pages call it with `serverApi`.
+  - `action.ts`: `"use server"`, **writes only**, because every export is a public endpoint. Each action validates with zod and calls `api.ts` through `runAction`, then `refresh()`.
+  - `domain.ts`: hand-written UI types, labels and UI rules.
+  - `schema.ts` (forms only), `components/`.
+  - **No `repository.ts`:** a wrapper that only passes `serverApi` is a pass-through.
+- `lib/action-runner.ts`: `runAction`, `ActionResult`, `ActionError`. `runAction` turns `ActionError` and `ApiError` 4xx into `{ ok: false, error, fieldErrors }`, redirects to `/login` on 401, and turns unknown errors into a generic message that is logged on the server.
 - The backend owns business rules and returns errors as `{ code, message, fields? }`. `domain.ts` rules (`nextStatuses`, `canDelete`) only decide which buttons to show and must mirror the backend.
 
-### Auth and tokens
+### Auth, tokens and permissions
 
-- Login action calls `POST /auth/login` and stores `access_token` and `refresh_token` as httpOnly cookies (`tokenCookies()` in `lib/api/config.ts`). The access cookie expires 30 s before the backend token.
-- `proxy.ts` runs on every page and on `/api/backend/*`: when the access cookie is gone but a refresh cookie exists, it calls `POST /auth/refresh`, puts the new tokens on the current request (so the render sees them) and sets them on the response. Refreshing happens here because Server Components cannot set cookies. `lib/api/refresh.ts` dedupes concurrent refreshes per process; it must stay importable from the proxy (no `server-only`).
-- `verifySession()` (`features/auth/session.ts`) asks the backend (`GET /auth/me`, includes `permissions`), wrapped in React `cache`. `requirePermission(PERMISSIONS.x)` wraps it and redirects to `/forbidden`.
-- Page rules (API mode: the backend checks token and permission on every call):
-  - page that only reads backend data → nothing to add (`serverApi`: 401 → `/login`, 403 during render → `/forbidden`)
-  - page that needs a specific permission → `await requirePermission(PERMISSIONS.items.view)` (returns the session for `can()` checks)
-  - page that needs user data, or shows login-only content without calling the backend → `await verifySession()`
-  - never from layouts (they do not re-render on navigation)
-- Permission codes live in `features/auth/domain.ts` (`PERMISSIONS`, `can`); always use the constants. Hiding buttons with `can()` is UX only; the mock enforces with 403 (`ROLE_PERMISSIONS` in `scripts/mock-api.mjs`).
-- 401/403 handling is central: `serverApi` (403 inside a server action — detected by the `next-action` header — is thrown so `runAction` shows a message instead of redirecting), `runAction`, `prefetch()` in `lib/query.ts` (`queryClient.query` + `unstable_rethrow`, so redirects are not swallowed), and `QueryCache`/`MutationCache` `onError` in `components/providers.tsx` (401 → `/login`). Never `.catch(() => {})` around `serverApi`.
-- The mock's access token is a JWT (HS256, `MOCK_JWT_SECRET`) with `perms`. To skip `/auth/me`, decode it inside `verifySession()` but verify the signature: users can edit their own cookies.
-- Browser calls go through `app/api/backend/[...path]/route.ts`, which attaches the Bearer token; the browser never sees a token. `NEXT_PUBLIC_API_MODE=direct` skips the proxy (needs `NEXT_PUBLIC_API_URL`, `COOKIE_DOMAIN`, backend reading the cookie and CORS with credentials; `next.config.ts` adds the origin to CSP `connect-src`).
-- Every `"use server"` export is a public endpoint: validate input with zod inside it. The backend checks the token on every call.
+- **Login:** the login action calls `POST /auth/login` and stores `access_token` and `refresh_token` as httpOnly cookies (`tokenCookies()` in `lib/api/config.ts`). The access cookie expires 30 s before the backend token.
+- **`proxy.ts`** requires a cookie on every page. When the access cookie is gone but a refresh cookie exists, it calls `POST /auth/refresh`, puts the new tokens on the current request and sets them on the response (Server Components cannot set cookies).
+  - `refreshTokens()` returns null only when the backend rejects the refresh token (4xx), and that clears the session.
+  - On 5xx or network errors it throws and the proxy lets the request through with the cookies kept.
+  - Concurrent refreshes are deduped per process.
+  - `lib/api/refresh.ts` must stay importable from the proxy (no `server-only`).
+- **`serverApi`** (`lib/api/server.ts`):
+  - 401 → `/login`.
+  - 403 → `/forbidden` while rendering. Inside `runAction`, it throws instead, so the action shows a message. The action scope is an AsyncLocalStorage in `lib/api/action-scope.ts`, which `runAction` sets.
+  - `baseUrl` is read at call time, so `next build` works without `API_URL`.
+- **Page rules** (the backend checks token and permission on every call):
+  - Reads backend data only → nothing to add.
+  - Needs a specific permission → `await requirePermission(PERMISSIONS.items.view)`. It returns the session for `can()` checks.
+  - Needs user data, or shows login-only content without a backend call → `await verifySession()`. It calls `GET /auth/me`, cached per request.
+  - Never from layouts (they do not re-render on navigation).
+- **Permission codes** live in `features/auth/domain.ts` (`PERMISSIONS`, `can`); always use the constants. Hiding buttons with `can()` is UX only.
+- **The mock** issues HS256 JWTs (`MOCK_JWT_SECRET`) with `perms`, and `ROLE_PERMISSIONS` there answers 403.
+  - To skip `/auth/me`, decode the JWT inside `verifySession()`, but verify the signature, because users can edit their own cookies.
+- **Never `.catch(() => {})` around `serverApi`:** it swallows `redirect()`/`notFound()`. Catch the specific `ApiError`, or call `unstable_rethrow(err)` first.
 
 ### Status pages
 
-- 403 → `app/(app)/forbidden/page.tsx`; `notFound()` in the app → `app/(app)/not-found.tsx`; unknown URL → `app/not-found.tsx`; render errors (backend 5xx, network) → `app/(app)/error.tsx`; errors from the `(app)` layout → `app/error.tsx`; root layout → `app/global-error.tsx`. All use `components/ui/status-page.tsx`.
-- Next 16 error boundaries receive `{ error: unknown, retry }`; in production only `error.digest` reaches the browser (matches the server log).
+- `/forbidden` → `app/(app)/forbidden/page.tsx`.
+- `notFound()` in the app → `app/(app)/not-found.tsx`; an unknown URL → `app/not-found.tsx`.
+- Render errors → `app/(app)/error.tsx`; errors from the `(app)` layout → `app/error.tsx`; errors from the root layout → `app/global-error.tsx`.
+- All of them use `components/ui/status-page.tsx`.
+- Next 16 error boundaries receive `{ error: unknown, retry }`. In production only `error.digest` reaches the browser.
 - `error.tsx` does not wrap the layout of its own segment, so layout components that call the backend (`UserMenu`) catch their own errors (with `unstable_rethrow`).
-- `runAction` turns unknown errors into a generic message (logged on the server) instead of crashing the page.
-- `refreshTokens()` returns null only when the backend rejects the refresh token (4xx); on 5xx/network it throws and `proxy.ts` lets the request through without clearing cookies.
-
-### Data flow
-
-- Page data: Server Component calls `api.ts` with `serverApi` (no `repository.ts`: a wrapper that only passes `serverApi` would be a pass-through; add one only for real server-side logic such as combining endpoints or caching). Client-driven data (search-as-you-type): `hook.ts`. Server first, client after: `prefetch(queryClient, …)` from `lib/query.ts` (prefetchQuery is deprecated since TanStack 5.108) + `HydrationBoundary` with the same `itemKeys` key (`app/(app)/items/page.tsx`).
-- After a write, refresh both: `refresh()` (action) or `router.refresh()` (client) for server-rendered parts, and `invalidateQueries({ queryKey: itemKeys.all })` for the TanStack cache.
-- `serverApi` is created on first use, so `next build` works without `API_URL`.
 
 ### Next 16 specifics
 
 - `cacheComponents: true`. Anything that reads `cookies()`/`headers()`/`searchParams`/`params` must render inside `<Suspense>` (otherwise it is a build error).
 - Proxy (`proxy.ts`, formerly middleware) runs on the Node.js runtime.
+- A redirect inside a streamed `<Suspense>` boundary arrives as status 200 with a client redirect (meta refresh). This is expected.
 
 ## Tailwind v4
 

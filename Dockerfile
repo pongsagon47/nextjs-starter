@@ -5,8 +5,7 @@
 #   docker build --build-arg NEXT_DEPLOYMENT_ID=<image tag> \
 #     --secret id=next_actions_key,env=NEXT_SERVER_ACTIONS_ENCRYPTION_KEY -t <image> .
 #
-# runtime: node server.js (port 3000) · API_URL / COOKIE_DOMAIN มาจาก environment หรือไฟล์ .env ที่ mount ไว้ที่ /app/.env
-# NEXT_PUBLIC_API_MODE / NEXT_PUBLIC_API_URL ถูกฝังตอน build → ส่งเป็น --build-arg
+# runtime: node server.js (port 3000) · API_URL มาจาก environment หรือไฟล์ .env ที่ mount ไว้ที่ /app/.env
 
 ARG NODE_IMAGE=node:24-alpine
 
@@ -28,9 +27,6 @@ COPY . .
 # กัน version skew ตอน rolling update (หลาย pod คนละ version) — ส่ง image tag มา
 ARG NEXT_DEPLOYMENT_ID=""
 ENV NEXT_DEPLOYMENT_ID=${NEXT_DEPLOYMENT_ID}
-ARG NEXT_PUBLIC_API_MODE=proxy
-ARG NEXT_PUBLIC_API_URL=""
-ENV NEXT_PUBLIC_API_MODE=${NEXT_PUBLIC_API_MODE} NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 # key เข้ารหัส Server Actions ส่งเป็น build secret (ไม่ติดไปใน layer) — ไม่ส่ง = สุ่มใหม่ทุก build
 # (หลาย pod / rolling update ต้องใช้ key เดียวกัน ไม่งั้น action ของหน้าเก่าเรียกไม่ได้)
 RUN --mount=type=secret,id=next_actions_key,required=false \
