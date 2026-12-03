@@ -18,7 +18,7 @@ npx degit pongsagon47/nextjs-starter#api my-app
 cd my-app
 pnpm install
 cp .env.example .env
-pnpm mock-api        # terminal 1 — mock backend ที่ http://127.0.0.1:4000 (login: admin / Admin@1234)
+pnpm mock-api        # terminal 1 — mock backend ที่ http://127.0.0.1:4000 (login: admin / Admin@1234 · viewer / Viewer@1234)
 pnpm dev             # terminal 2
 ```
 
@@ -42,6 +42,39 @@ browser (hook.ts)          ── /api/backend/* (route ของ Next แนบ
 - refresh ทำที่ `proxy.ts` เพราะ Server Component ตั้ง cookie ไม่ได้ — ถ้า refresh ตอน render จะเก็บ refresh token ที่หมุนใหม่ไม่ได้
 - หลาย request พร้อมกันใช้ผล refresh เดียวกัน (`lib/api/refresh.ts`) ไม่หมุน token ซ้ำ — แต่ถ้ารันหลาย instance แนะนำให้ backend ยอมให้ refresh token เก่าใช้ซ้ำได้ช่วงสั้นๆ (mock ให้ 10 วินาที)
 - `NEXT_PUBLIC_API_MODE=direct`: browser เรียก backend ตรง — ต้องตั้ง `NEXT_PUBLIC_API_URL`, `COOKIE_DOMAIN` (parent domain ร่วมกัน) และ backend ต้องอ่าน token จาก cookie + เปิด CORS แบบ credentials
+
+## สิทธิ์และการตรวจ session
+
+backend เป็นผู้ตัดสินจริง (ตรวจ token + สิทธิ์ทุก call) — ฝั่ง Next มีหน้าที่พาผู้ใช้ไปหน้าที่ถูก และซ่อนสิ่งที่ใช้ไม่ได้
+
+| หน้าแบบไหน | ใส่อะไร |
+|---|---|
+| ดึงข้อมูลจาก backend อย่างเดียว | ไม่ต้องใส่อะไร — proxy กันคนไม่มี cookie, `serverApi` เจอ 401 → `/login`, 403 → `/forbidden` |
+| ต้องมีสิทธิ์เฉพาะ | `const session = await requirePermission(PERMISSIONS.items.view)` |
+| ต้องใช้ข้อมูลผู้ใช้ (ชื่อ, สิทธิ์ที่ส่งลง component) | `await verifySession()` หรือใช้ session ที่ `requirePermission` คืน |
+| แสดงเนื้อหาที่ต้อง login แต่ไม่ดึงอะไรจาก backend | `await verifySession()` (proxy ดูแค่ว่ามี cookie) |
+
+- ปุ่ม/เมนู: ซ่อนด้วย `can(session.permissions, PERMISSIONS.items.edit)` ส่งลงเป็น props — เป็น UX ไม่ใช่ความปลอดภัย
+- รหัสสิทธิ์อยู่ที่ `features/auth/domain.ts` (`PERMISSIONS`) — ใช้ค่าคงที่เสมอ พิมพ์ผิด TypeScript จับได้
+- จุดที่จัดการ 401/403 ให้แล้ว (หน้าไม่ต้องเขียนเอง): `serverApi` (render: 401 → login, 403 → forbidden · ใน action: 403 → ข้อความ), `runAction`, `prefetch()` ใน `lib/query.ts` (ไม่กลืน redirect), `QueryCache` ใน `components/providers.tsx` (401 จาก browser → login)
+- ห้าม `.catch(() => {})` รอบการเรียก `serverApi` — จะกลืน redirect ไปด้วย · ใช้ `prefetch()` หรือ catch เฉพาะ `ApiError` ที่ต้องการ
+- `verifySession()` ถาม `/auth/me` (สดเสมอ, cache ต่อ request) · อยากเลี่ยงการยิง: ถอด claim จาก access token (JWT) แทน — **ต้องตรวจลายเซ็น** ด้วย key ของ backend เพราะผู้ใช้แก้ cookie ของตัวเองได้ · แก้แค่ใน `verifySession()`
+
+## หน้าสถานะ (403 / 404 / 500)
+
+| กรณี | ไปที่ |
+|---|---|
+| ไม่มีสิทธิ์ (`requirePermission`, backend 403 ระหว่าง render) | `app/(app)/forbidden/page.tsx` |
+| `notFound()` ในแอป เช่น `/items/999` | `app/(app)/not-found.tsx` (ในโครงของแอป) |
+| URL ที่ไม่มีหน้านี้ | `app/not-found.tsx` |
+| backend 500 / ล่ม / bug ระหว่าง render หน้า | `app/(app)/error.tsx` (ในโครงของแอป มีปุ่มลองใหม่ + รหัสอ้างอิง `digest` ไว้ค้น log) |
+| error จาก layout ของ `(app)` | `app/error.tsx` · error ใน root layout → `app/global-error.tsx` |
+| 500 ตอนกดฟอร์ม/ปุ่ม (server action) | `runAction` แสดงข้อความ "ระบบขัดข้อง" และ log ที่ server — ไม่เปลี่ยนทั้งหน้า |
+
+- ทุกหน้าสถานะใช้ `components/ui/status-page.tsx` หน้าตาเดียวกัน
+- production ไม่ส่งข้อความ error จริงไปที่ browser — มีแค่ `digest` ที่ตรงกับ log ของ server
+- component ใน layout (เช่น `UserMenu`) ไม่ควรทำให้ทั้งแอปพัง: `error.tsx` ไม่ครอบ layout ของ segment เดียวกัน → จับ error เอง (อย่าลืม `unstable_rethrow`)
+- backend ล่มตอน refresh token → `proxy.ts` ไม่ลบ cookie ไม่พาไป login (แค่หน้าแสดง 500) · refresh token ถูกปฏิเสธ (4xx) เท่านั้นที่ต้อง login ใหม่
 
 ## Docker
 
@@ -68,7 +101,7 @@ app/
     └── health/route.ts            liveness / readiness (?ready=1 เช็ค backend)
 
 features/
-├── auth/                     session.ts (verifySession → GET /auth/me) · action.ts (login/logout) · schema.ts · components/
+├── auth/                     domain.ts (PERMISSIONS, can) · session.ts (verifySession → GET /auth/me, requirePermission) · action.ts · components/
 ├── shared/action-runner.ts   runAction(): แปลง ApiError → { ok: false, error, fieldErrors } · 401 → /login
 └── items/
     ├── api.ts                   endpoint (เขียนครั้งเดียว) — รับ ApiClient, แปลงรูปแบบ API → type ของ UI · page ส่ง serverApi, hook ส่ง browserApi
@@ -78,7 +111,8 @@ features/
     ├── schema.ts                zod — form และ action ใช้ตัวเดียวกัน
     └── components/
 
-lib/api/                      client.ts (fetch + ApiError) · config.ts (cookie, API_URL) · server.ts · browser.ts · refresh.ts
+lib/api/                      client.ts (fetch + ApiError) · config.ts (cookie, API_URL) · server.ts (401/403) · browser.ts · refresh.ts
+lib/query.ts                  prefetch(): ดึงข้อมูลบน server ลง QueryClient โดยไม่กลืน redirect
 components/providers.tsx      QueryClientProvider
 components/ui/                Button, form, toast
 proxy.ts                      ตรวจ cookie + refresh token อัตโนมัติ

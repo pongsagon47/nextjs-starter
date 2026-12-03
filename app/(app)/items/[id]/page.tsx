@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import { verifySession } from "@/features/auth/session";
+import { can, PERMISSIONS } from "@/features/auth/domain";
+import { requirePermission } from "@/features/auth/session";
 import { findItem } from "@/features/items/api";
 import { ItemActions } from "@/features/items/components/item-actions";
 import { StatusBadge } from "@/features/items/components/status-badge";
@@ -22,7 +23,7 @@ export default function ItemPage({ params }: PageProps<"/items/[id]">) {
 }
 
 async function ItemDetail({ params }: Pick<PageProps<"/items/[id]">, "params">) {
-  await verifySession();
+  const session = await requirePermission(PERMISSIONS.items.view);
   const id = Number((await params).id);
   const item = Number.isInteger(id) && id > 0 ? await findItem(serverApi, id) : null;
   if (!item) notFound();
@@ -42,7 +43,12 @@ async function ItemDetail({ params }: Pick<PageProps<"/items/[id]">, "params">) 
         <dt>แก้ไขล่าสุด</dt>
         <dd>{formatDateTime(item.updatedAt)}</dd>
       </dl>
-      <ItemActions id={item.id} status={item.status} />
+      <ItemActions
+        id={item.id}
+        status={item.status}
+        canEdit={can(session.permissions, PERMISSIONS.items.edit)}
+        canRemove={can(session.permissions, PERMISSIONS.items.delete)}
+      />
     </article>
   );
 }

@@ -10,10 +10,20 @@ import { canDelete, ITEM_STATUS_LABEL, itemKeys, nextStatuses, type ItemStatus }
 import { useChangeItemStatus } from "@/features/items/hook";
 
 /**
- * ปุ่มเปลี่ยนสถานะ/ลบ — แสดงเฉพาะที่กฎใน domain อนุญาต (backend ตรวจซ้ำ)
+ * ปุ่มเปลี่ยนสถานะ/ลบ — แสดงเฉพาะที่สิทธิ์ (canEdit/canRemove จากหน้า) และกฎใน domain อนุญาต · backend ตรวจซ้ำ
  * ตัวอย่างการเขียน 2 แบบ: เปลี่ยนสถานะ = useMutation จาก browser · ลบ = server action
  */
-export function ItemActions({ id, status }: { id: number; status: ItemStatus }) {
+export function ItemActions({
+  id,
+  status,
+  canEdit,
+  canRemove,
+}: {
+  id: number;
+  status: ItemStatus;
+  canEdit: boolean;
+  canRemove: boolean;
+}) {
   const [deleting, startDelete] = useTransition();
   const changeStatus = useChangeItemStatus();
   const queryClient = useQueryClient();
@@ -48,12 +58,13 @@ export function ItemActions({ id, status }: { id: number; status: ItemStatus }) 
 
   return (
     <div className="flex flex-wrap gap-2">
-      {nextStatuses(status).map((to) => (
-        <Button key={to} variant="outline" disabled={pending} onClick={() => changeTo(to)}>
-          เปลี่ยนเป็น “{ITEM_STATUS_LABEL[to].label}”
-        </Button>
-      ))}
-      {canDelete(status) && (
+      {canEdit &&
+        nextStatuses(status).map((to) => (
+          <Button key={to} variant="outline" disabled={pending} onClick={() => changeTo(to)}>
+            เปลี่ยนเป็น “{ITEM_STATUS_LABEL[to].label}”
+          </Button>
+        ))}
+      {canRemove && canDelete(status) && (
         <Button variant="outline-danger" disabled={pending} onClick={remove}>
           ลบ
         </Button>

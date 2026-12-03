@@ -18,7 +18,13 @@ export default async function proxy(req: NextRequest) {
   if (req.cookies.has(ACCESS_COOKIE)) return NextResponse.next();
 
   const refresh = req.cookies.get(REFRESH_COOKIE)?.value;
-  const tokens = refresh ? await refreshTokens(refresh) : null;
+  let tokens = null;
+  try {
+    tokens = refresh ? await refreshTokens(refresh) : null;
+  } catch {
+    // backend ล่ม: ไม่ลบ cookie / ไม่พาไป login — ปล่อยผ่าน หน้าจะแสดง error แล้วลองใหม่ได้เมื่อ backend กลับมา
+    return NextResponse.next();
+  }
   if (!tokens) {
     const res = isApi
       ? NextResponse.json({ code: "unauthorized", message: "กรุณาเข้าสู่ระบบใหม่" }, { status: 401 })
