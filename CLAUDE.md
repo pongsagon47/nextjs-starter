@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 @AGENTS.md
 
-Next.js App Router starter, branch `api`: Next is the frontend of a separate backend API (no database here). Feature-first Layered Architecture, TanStack Query, tokens in httpOnly cookies with automatic refresh. `features/items` is the reference feature; copy its shape for new features. Branch `main` is the Drizzle + MySQL variant.
+Next.js App Router starter, branch `api-tanstack` (branch `api` plus a browser path with TanStack Query; `api` is the lean server-only version): Next is the frontend of a separate backend API (no database here). Feature-first Layered Architecture, TanStack Query, tokens in httpOnly cookies with automatic refresh. `features/items` is the reference feature; copy its shape for new features. Branch `main` is the Drizzle + MySQL variant.
 
 ## Commands
 
@@ -27,7 +27,7 @@ docker compose --profile app up --build     # mock API + app
 - **The rules live in `docs/architecture-rules.md`.** Follow the `nextjs-structure` skill (its `references/api.md` covers this setup) when it is installed; the rules file wins where they differ.
 - `app/` holds routes only; `page.tsx` composes a sync shell plus async children inside `<Suspense>`. No `_components` (ESLint blocks it, and imports from `@/app/*`).
 - One side, so there is no `features/<side>/` level. A feature: `api.ts` (endpoints, written once, take an `ApiClient`, map the raw API shape to UI types), `action.ts` (`"use server"`: zod → `api.ts` → `refresh()`), `hook.ts` (`"use client"`: TanStack + `browserApi`), `domain.ts` (hand-written UI types, query keys, labels, UI rules), `schema.ts`, `components/`.
-- `features/shared/action-runner.ts`: `runAction(fn)` turns `ActionError` and `ApiError` 4xx into `{ ok: false, error, fieldErrors }`, redirects to `/login` on 401, and rethrows 5xx.
+- `lib/action-runner.ts`: `runAction`, `ActionResult`, `ActionError`. `runAction` turns `ActionError` and `ApiError` 4xx into `{ ok: false, error, fieldErrors }`, redirects to `/login` on 401, turns unknown errors into a generic message (logged on the server), and runs `fn` inside the action scope (`lib/api/action-scope.ts`, AsyncLocalStorage).
 - The backend owns business rules and returns errors as `{ code, message, fields? }`. `domain.ts` rules (`nextStatuses`, `canDelete`) only decide which buttons to show and must mirror the backend.
 
 ### Auth and tokens
@@ -41,7 +41,7 @@ docker compose --profile app up --build     # mock API + app
   - page that needs user data, or shows login-only content without calling the backend → `await verifySession()`
   - never from layouts (they do not re-render on navigation)
 - Permission codes live in `features/auth/domain.ts` (`PERMISSIONS`, `can`); always use the constants. Hiding buttons with `can()` is UX only; the mock enforces with 403 (`ROLE_PERMISSIONS` in `scripts/mock-api.mjs`).
-- 401/403 handling is central: `serverApi` (403 inside a server action — detected by the `next-action` header — is thrown so `runAction` shows a message instead of redirecting), `runAction`, `prefetch()` in `lib/query.ts` (`queryClient.query` + `unstable_rethrow`, so redirects are not swallowed), and `QueryCache`/`MutationCache` `onError` in `components/providers.tsx` (401 → `/login`). Never `.catch(() => {})` around `serverApi`.
+- 401/403 handling is central: `serverApi` (403 inside `runAction` — known through the AsyncLocalStorage action scope — is thrown so the action shows a message instead of redirecting), `runAction`, `prefetch()` in `lib/query.ts` (`queryClient.query` + `unstable_rethrow`, so redirects are not swallowed), and `QueryCache`/`MutationCache` `onError` in `components/providers.tsx` (401 → `/login`). Never `.catch(() => {})` around `serverApi`.
 - The mock's access token is a JWT (HS256, `MOCK_JWT_SECRET`) with `perms`. To skip `/auth/me`, decode it inside `verifySession()` but verify the signature: users can edit their own cookies.
 - Browser calls go through `app/api/backend/[...path]/route.ts`, which attaches the Bearer token; the browser never sees a token. `NEXT_PUBLIC_API_MODE=direct` skips the proxy (needs `NEXT_PUBLIC_API_URL`, `COOKIE_DOMAIN`, backend reading the cookie and CORS with credentials; `next.config.ts` adds the origin to CSP `connect-src`).
 - Every `"use server"` export is a public endpoint: validate input with zod inside it. The backend checks the token on every call.

@@ -1,4 +1,4 @@
-# nextjs-starter (branch `api`)
+# nextjs-starter (branch `api-tanstack`)
 
 Next.js 16 (App Router) starter แบบ **Feature-first Layered Architecture** สำหรับกรณีที่ **Next เป็น frontend ของ backend API** (ไม่ต่อ DB เอง)
 
@@ -9,12 +9,18 @@ Next.js 16 (App Router) starter แบบ **Feature-first Layered Architecture**
 - feature ตัวอย่าง `items`: หน้าแรก render บน server แล้วส่งต่อให้ TanStack (hydrate), ค้นหาจาก browser, สร้าง/ลบด้วย server action, เปลี่ยนสถานะด้วย `useMutation`
 - Docker: image แบบ standalone + `compose.yaml` (mock API + แอป)
 
-> branch `main` = ต่อ MySQL เองด้วย Drizzle · branch `api` = ใช้ backend API
+| branch | ใช้เมื่อ |
+|---|---|
+| `main` | Next ต่อ MySQL เอง (Drizzle) |
+| `api` | ใช้ backend API · ทุกอย่างผ่าน server (แบบเบา — เริ่มจากตัวนี้ถ้าไม่แน่ใจ) |
+| `api-tanstack` (นี่) | `api` + เส้นทางฝั่ง client: TanStack Query + `/api/backend` สำหรับค้นหาขณะพิมพ์, polling, infinite scroll, optimistic update |
+
+ส่วนที่ branch นี้เพิ่มจาก `api`: `features/*/hook.ts`, `components/providers.tsx`, `lib/api/browser.ts`, `lib/query.ts` (prefetch), `app/api/backend/[...path]/route.ts` · ไฟล์อื่นเหมือนกัน
 
 ## เริ่มใช้
 
 ```bash
-npx degit pongsagon47/nextjs-starter#api my-app
+npx degit pongsagon47/nextjs-starter#api-tanstack my-app
 cd my-app
 pnpm install
 cp .env.example .env
@@ -102,7 +108,6 @@ app/
 
 features/
 ├── auth/                     domain.ts (PERMISSIONS, can) · session.ts (verifySession → GET /auth/me, requirePermission) · action.ts · components/
-├── shared/action-runner.ts   runAction(): แปลง ApiError → { ok: false, error, fieldErrors } · 401 → /login
 └── items/
     ├── api.ts                   endpoint (เขียนครั้งเดียว) — รับ ApiClient, แปลงรูปแบบ API → type ของ UI · page ส่ง serverApi, hook ส่ง browserApi
     ├── action.ts                "use server" — ตรวจ input (zod) → api.ts → refresh()
@@ -111,7 +116,8 @@ features/
     ├── schema.ts                zod — form และ action ใช้ตัวเดียวกัน
     └── components/
 
-lib/api/                      client.ts (fetch + ApiError) · config.ts (cookie, API_URL) · server.ts (401/403) · browser.ts · refresh.ts
+lib/api/                      client.ts (fetch + ApiError) · config.ts (cookie, API_URL) · server.ts (401/403) · browser.ts · refresh.ts · action-scope.ts
+lib/action-runner.ts          runAction / ActionResult / ActionError (4xx → ข้อความ · 401 → /login · error อื่น → ข้อความกลาง)
 lib/query.ts                  prefetch(): ดึงข้อมูลบน server ลง QueryClient โดยไม่กลืน redirect
 components/providers.tsx      QueryClientProvider
 components/ui/                Button, form, toast
